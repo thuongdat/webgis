@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebGIS Cảnh báo lũ lụt Việt Nam</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root{--bg:#0f1b2b;--panel:#ffffff;--ink:#1d2733;--muted:#66717f;--l0:#2e9d57;--l1:#e8c22a;--l2:#ef7d1a;--l3:#d7263d;--na:#9aa4af}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink)}
+  header{height:52px;background:var(--bg);color:#fff;display:flex;align-items:center;gap:10px;padding:0 14px}
+  header h1{font-size:17px;margin:0;font-weight:650}
+  header .upd{margin-left:auto;font-size:12px;opacity:.8}
+  header button{background:#2b4a70;color:#fff;border:0;border-radius:6px;padding:6px 10px;cursor:pointer}
+  #wrap{display:flex;height:calc(100% - 52px)}
+  #side{width:360px;overflow:auto;background:#f5f7fa;border-right:1px solid #dde3ea}
+  #map{flex:1}
+  .box{background:var(--panel);margin:10px;border-radius:10px;padding:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .box h2{font-size:14px;margin:0 0 8px}
+  .sum{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}
+  .sum div{border-radius:8px;padding:6px 2px;color:#fff;font-size:11px}
+  .sum b{display:block;font-size:20px}
+  .st{display:flex;align-items:center;gap:8px;padding:7px 4px;border-bottom:1px solid #eef1f4;cursor:pointer;font-size:13px}
+  .st:hover{background:#f0f4f9}
+  .dot{width:12px;height:12px;border-radius:50%;flex:none}
+  .st .r{margin-left:auto;font-size:11px;color:var(--muted);text-align:right}
+  .lv{display:inline-block;padding:2px 8px;border-radius:10px;color:#fff;font-size:12px;font-weight:600}
+  #detail canvas{max-height:190px}
+  .muted{color:var(--muted);font-size:12px}
+  .legend{background:#fff;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.7;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+  .legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+  #loading{position:absolute;z-index:999;top:64px;left:50%;transform:translateX(-50%);background:#fff;padding:8px 14px;border-radius:20px;box-shadow:0 2px 8px rgba(0,0,0,.2);font-size:13px}
+  #toggle{display:none}
+  @media (max-width:760px){
+    #wrap{flex-direction:column}
+    #side{width:100%;height:45%;order:2;border-right:0;border-top:1px solid #dde3ea}
+    #map{order:1;height:55%}
+    header h1{font-size:14px}
+    header .upd{display:none}
+  }
+</style>
+</head>
+<body>
+<header>
+  <span style="font-size:22px">🌊</span>
+  <h1>WebGIS Cảnh báo lũ lụt Việt Nam</h1>
+  <span class="upd" id="upd">Đang tải…</span>
+  <button onclick="loadAll()">↻ Cập nhật</button>
+</header>
+<div id="wrap">
+  <div id="side">
+    <div class="box">
+      <h2>Tổng quan 20 điểm theo dõi</h2>
+      <div class="sum">
+        <div style="background:var(--l3)"><b id="c3">–</b>Nguy hiểm</div>
+        <div style="background:var(--l2)"><b id="c2">–</b>Cảnh báo</div>
+        <div style="background:var(--l1);color:#333"><b id="c1">–</b>Theo dõi</div>
+        <div style="background:var(--l0)"><b id="c0">–</b>Bình thường</div>
+      </div>
+      <p class="muted" style="margin:8px 0 0">Bấm vào bất kỳ vị trí nào trên sông để xem dự báo tại đó.</p>
+    </div>
+    <div class="box" id="detail" style="display:none"></div>
+    <div class="box">
+      <h2>Danh sách điểm (xếp theo mức nguy cơ)</h2>
+      <div id="list"><p class="muted">Đang tải dữ liệu…</p></div>
+    </div>
+    <div class="box muted">
+      <b>Cách tính cấp cảnh báo</b><br>
+      • <b>Lưu lượng sông</b> (mô hình GloFAS): đỉnh dự báo 7 ngày so với phân bố lưu lượng 365 ngày qua tại chính điểm đó — ≥ P75: Theo dõi, ≥ P90: Cảnh báo, ≥ P98: Nguy hiểm.<br>
+      • <b>Mưa</b>: 24h ≥ 50 mm hoặc 72h ≥ 100 mm: Theo dõi; 24h ≥ 100 mm hoặc 72h ≥ 150 mm: Cảnh báo; 72h ≥ 250 mm: Nguy hiểm.<br>
+      Cấp cuối cùng là cấp cao hơn trong hai tiêu chí.<br><br>
+      ⚠️ Đây là công cụ tham khảo dựa trên dữ liệu mô hình toàn cầu, <b>không phải bản tin cảnh báo chính thức</b>. Tin chính thức: <a href="https://nchmf.gov.vn" target="_blank">nchmf.gov.vn</a>.<br><br>
+      Dữ liệu: Open-Meteo (Flood API – GloFAS, Forecast API), RainViewer, OpenStreetMap, Esri.
+    </div>
+  </div>
+  <div id="map"></div>
+</div>
+<div id="loading">⏳ Đang tải dữ liệu…</div>
+
+<script>
+// ===== Điểm theo dõi trên các sông chính =====
+const STATIONS = [
+  {n:"Sông Thao – Yên Bái", lat:21.705, lon:104.875},
+  {n:"Sông Đà – Hòa Bình", lat:20.815, lon:105.335},
+  {n:"Sông Lô – Tuyên Quang", lat:21.820, lon:105.215},
+  {n:"Sông Hồng – Hà Nội", lat:21.045, lon:105.860},
+  {n:"Sông Cầu – Thái Nguyên", lat:21.580, lon:105.850},
+  {n:"Sông Thái Bình – Phả Lại", lat:21.115, lon:106.300},
+  {n:"Sông Mã – Giàng (Thanh Hóa)", lat:19.850, lon:105.790},
+  {n:"Sông Cả – Nam Đàn (Nghệ An)", lat:18.700, lon:105.500},
+  {n:"Sông Gianh – Quảng Bình", lat:17.760, lon:106.300},
+  {n:"Sông Hương – Huế", lat:16.465, lon:107.580},
+  {n:"Sông Thu Bồn – Hội An", lat:15.880, lon:108.330},
+  {n:"Sông Trà Khúc – Quảng Ngãi", lat:15.130, lon:108.800},
+  {n:"Sông Côn – Bình Định", lat:13.900, lon:109.050},
+  {n:"Sông Ba – Phú Yên", lat:13.090, lon:109.280},
+  {n:"Sông Bé – Phước Long", lat:11.830, lon:106.990},
+  {n:"Sông Đồng Nai – Biên Hòa", lat:10.950, lon:106.820},
+  {n:"Sông Sài Gòn – Dầu Tiếng", lat:11.270, lon:106.360},
+  {n:"Sông Tiền – Tân Châu", lat:10.800, lon:105.240},
+  {n:"Sông Hậu – Châu Đốc", lat:10.705, lon:105.125},
+  {n:"Sông Hậu – Cần Thơ", lat:10.050, lon:105.790},
+];
+const LV = [
+  {t:"Bình thường", c:"#2e9d57"},
+  {t:"Theo dõi", c:"#e8c22a"},
+  {t:"Cảnh báo", c:"#ef7d1a"},
+  {t:"Nguy hiểm", c:"#d7263d"},
+];
+
+// ===== Bản đồ =====
+const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"});
+const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"© Esri"});
+const topo = L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",{maxZoom:17,attribution:"© OpenTopoMap"});
+const map = L.map("map",{layers:[osm]}).setView([16.2,106.5],6);
+const stLayer = L.layerGroup().addTo(map);
+const ctrl = L.control.layers({"Bản đồ OSM":osm,"Ảnh vệ tinh":sat,"Địa hình":topo},{"Điểm cảnh báo":stLayer},{collapsed:true}).addTo(map);
+L.control.scale({imperial:false}).addTo(map);
+
+const legend = L.control({position:"bottomright"});
+legend.onAdd = () => { const d=L.DomUtil.create("div","legend");
+  d.innerHTML="<b>Cấp nguy cơ lũ</b><br>"+LV.slice().reverse().map(l=>`<i style="background:${l.c}"></i>${l.t}`).join("<br>"); return d; };
+legend.addTo(map);
+
+// Lớp radar mưa (RainViewer)
+fetch("https://api.rainviewer.com/public/weather-maps.json").then(r=>r.json()).then(j=>{
+  const f = j.radar && j.radar.past && j.radar.past[j.radar.past.length-1];
+  if(!f) return;
+  const radar = L.tileLayer(`${j.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`,{opacity:.6,maxNativeZoom:7,maxZoom:19,attribution:"Radar © RainViewer"});
+  ctrl.addOverlay(radar,"Radar mưa (hiện tại)");
+}).catch(()=>{});
+
+// ===== Tiện ích =====
+const pad = n => String(n).padStart(2,"0");
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const addDays = (d,n) => { const x=new Date(d); x.setDate(x.getDate()+n); return x; };
+const today = () => ymd(new Date());
+function pct(arr,p){ const a=arr.filter(v=>v!=null&&!isNaN(v)).sort((x,y)=>x-y); if(!a.length) return null;
+  const i=(a.length-1)*p, lo=Math.floor(i), hi=Math.ceil(i); return a[lo]+(a[hi]-a[lo])*(i-lo); }
+const fmt = v => v==null?"–":(v>=100?Math.round(v).toLocaleString("vi-VN"):v.toFixed(1));
+const arr = x => Array.isArray(x)?x:[x];
+
+async function getJSON(url){ const r=await fetch(url); if(!r.ok) throw new Error(r.status); const j=await r.json(); if(j.error) throw new Error(j.reason); return j; }
+
+// Lưu lượng: 365 ngày qua + 15 ngày dự báo
+async function fetchFlood(lats,lons){
+  const s=ymd(addDays(new Date(),-365)), e=ymd(addDays(new Date(),15));
+  const base=`https://flood-api.open-meteo.com/v1/flood?latitude=${lats}&longitude=${lons}&daily=river_discharge`;
+  try { return arr(await getJSON(`${base}&start_date=${s}&end_date=${e}`)); }
+  catch(err){ return arr(await getJSON(`${base}&past_days=92&forecast_days=16`)); }
+}
+// Mưa: 7 ngày qua + 7 ngày dự báo
+async function fetchRain(lats,lons){
+  return arr(await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&daily=precipitation_sum&past_days=7&forecast_days=7&timezone=Asia%2FBangkok`));
+}
+
+function analyse(fl,rn){
+  const t=today(), res={};
+  if(fl && fl.daily){
+    const tm=fl.daily.time, q=fl.daily.river_discharge;
+    const past=[], fc=[];
+    tm.forEach((d,i)=>{ (d<t?past:fc).push({d,v:q[i]}); });
+    const pv=past.map(x=>x.v);
+    res.p75=pct(pv,.75); res.p90=pct(pv,.90); res.p98=pct(pv,.98);
+    res.now = (fc[0]&&fc[0].v!=null)?fc[0].v:(past.length?past[past.length-1].v:null);
+    const f7=fc.slice(0,7).map(x=>x.v).filter(v=>v!=null);
+    res.peak=f7.length?Math.max(...f7):null;
+    res.peakDay=res.peak!=null?fc.find(x=>x.v===res.peak).d:null;
+    res.qLv=0;
+    if(res.peak!=null&&res.p75!=null&&res.peak>0.5){
+      if(res.peak>=res.p98) res.qLv=3; else if(res.peak>=res.p90) res.qLv=2; else if(res.peak>=res.p75) res.qLv=1;
+    }
+    res.flood={past:past.slice(-60),fc};
+  }
+  if(rn && rn.daily){
+    const tm=rn.daily.time, p=rn.daily.precipitation_sum;
+    const fc=tm.map((d,i)=>({d,v:p[i]||0})).filter(x=>x.d>=t);
+    res.r24=Math.max(0,...fc.slice(0,3).map(x=>x.v));
+    res.r72=fc.slice(0,3).reduce((s,x)=>s+x.v,0);
+    res.rLv = res.r72>=250?3 : (res.r24>=100||res.r72>=150)?2 : (res.r24>=50||res.r72>=100)?1 : 0;
+    res.rain=tm.map((d,i)=>({d,v:p[i]||0}));
+  }
+  res.lv=Math.max(res.qLv||0,res.rLv||0);
+  res.ok=!!(fl&&fl.daily);
+  return res;
+}
+
+// ===== Tải toàn bộ =====
+let RESULTS=[];
+async function loadAll(){
+  document.getElementById("loading").style.display="block";
+  const lats=STATIONS.map(s=>s.lat).join(","), lons=STATIONS.map(s=>s.lon).join(",");
+  let fl=[],rn=[];
+  try { [fl,rn]=await Promise.all([fetchFlood(lats,lons).catch(()=>[]),fetchRain(lats,lons).catch(()=>[])]); } catch(e){}
+  // Nếu gọi gộp thất bại thì gọi từng điểm
+  if(fl.length!==STATIONS.length){
+    fl=await Promise.all(STATIONS.map(s=>fetchFlood(s.lat,s.lon).then(a=>a[0]).catch(()=>null)));
+  }
+  if(rn.length!==STATIONS.length){
+    rn=await Promise.all(STATIONS.map(s=>fetchRain(s.lat,s.lon).then(a=>a[0]).catch(()=>null)));
+  }
+  RESULTS=STATIONS.map((s,i)=>({...s,...analyse(fl[i],rn[i])}));
+  render();
+  document.getElementById("loading").style.display="none";
+  document.getElementById("upd").textContent="Cập nhật: "+new Date().toLocaleString("vi-VN");
+}
+
+function popupHtml(r){
+  return `<b>${r.n}</b><br><span class="lv" style="background:${LV[r.lv].c}">${LV[r.lv].t}</span><br>
+  Lưu lượng hôm nay: <b>${fmt(r.now)}</b> m³/s<br>
+  Đỉnh 7 ngày tới: <b>${fmt(r.peak)}</b> m³/s ${r.peakDay?"("+r.peakDay.slice(8)+"/"+r.peakDay.slice(5,7)+")":""}<br>
+  Mưa lớn nhất 24h: <b>${fmt(r.r24)}</b> mm · Tổng 72h: <b>${fmt(r.r72)}</b> mm<br>
+  <a href="#" onclick="showDetail(${RESULTS.indexOf(r)});return false">Xem biểu đồ »</a>`;
+}
+
+function render(){
+  stLayer.clearLayers();
+  const cnt=[0,0,0,0];
+  RESULTS.forEach((r,i)=>{
+    cnt[r.lv]++;
+    const m=L.circleMarker([r.lat,r.lon],{radius:8+r.lv*2,color:"#fff",weight:2,fillColor:r.ok?LV[r.lv].c:"#9aa4af",fillOpacity:.95,bubblingMouseEvents:false})
+      .bindPopup(popupHtml(r)).bindTooltip(r.n);
+    m.on("click",()=>showDetail(i));
+    r.marker=m; stLayer.addLayer(m);
+  });
+  [0,1,2,3].forEach(k=>document.getElementById("c"+k).textContent=cnt[k]);
+  const sorted=RESULTS.map((r,i)=>({r,i})).sort((a,b)=>b.r.lv-a.r.lv||(b.r.r72||0)-(a.r.r72||0));
+  document.getElementById("list").innerHTML=sorted.map(({r,i})=>`
+    <div class="st" onclick="focusSt(${i})">
+      <span class="dot" style="background:${r.ok?LV[r.lv].c:"#9aa4af"}"></span>
+      <span>${r.n}</span>
+      <span class="r">${fmt(r.now)} m³/s<br>${fmt(r.r72)} mm/72h</span>
+    </div>`).join("");
+}
+
+function focusSt(i){ const r=RESULTS[i]; map.setView([r.lat,r.lon],10); r.marker.openPopup(); showDetail(i); }
+
+// ===== Biểu đồ chi tiết =====
+let ch1,ch2;
+function showDetail(i, rObj){
+  const r=rObj||RESULTS[i]; const box=document.getElementById("detail");
+  box.style.display="block";
+  box.innerHTML=`<h2>${r.n}</h2>
+    <span class="lv" style="background:${LV[r.lv].c}">${LV[r.lv].t}</span>
+    <span class="muted"> (lưu lượng: ${LV[r.qLv||0].t} · mưa: ${LV[r.rLv||0].t})</span>
+    <p class="muted" style="margin:6px 0">P75 / P90 / P98 (365 ngày): ${fmt(r.p75)} / ${fmt(r.p90)} / ${fmt(r.p98)} m³/s</p>
+    <canvas id="cq"></canvas><canvas id="cr" style="margin-top:8px"></canvas>`;
+  if(ch1) ch1.destroy(); if(ch2) ch2.destroy();
+  if(r.flood){
+    const all=[...r.flood.past,...r.flood.fc];
+    const lab=all.map(x=>x.d.slice(8)+"/"+x.d.slice(5,7)), np=r.flood.past.length;
+    const line=(v,c,l)=>({label:l,data:all.map(()=>v),borderColor:c,borderDash:[5,4],pointRadius:0,borderWidth:1.5});
+    ch1=new Chart(document.getElementById("cq"),{type:"line",data:{labels:lab,datasets:[
+      {label:"Thực đo/mô phỏng",data:all.map((x,k)=>k<np?x.v:null),borderColor:"#1f6fb2",pointRadius:0,borderWidth:2},
+      {label:"Dự báo",data:all.map((x,k)=>k>=np-1?(k==np-1?r.flood.past[np-1].v:x.v):null),borderColor:"#ef7d1a",borderDash:[4,3],pointRadius:0,borderWidth:2},
+      line(r.p90,"#ef7d1a","P90"),line(r.p98,"#d7263d","P98")]},
+      options:{plugins:{title:{display:true,text:"Lưu lượng sông (m³/s)"},legend:{labels:{boxWidth:10,font:{size:10}}}},scales:{x:{ticks:{maxTicksLimit:8,font:{size:10}}}}}});
+  }
+  if(r.rain){
+    const t=today();
+    ch2=new Chart(document.getElementById("cr"),{type:"bar",data:{labels:r.rain.map(x=>x.d.slice(8)+"/"+x.d.slice(5,7)),
+      datasets:[{label:"Mưa ngày (mm)",data:r.rain.map(x=>x.v),backgroundColor:r.rain.map(x=>x.d<t?"#7fa7d1":x.v>=100?"#d7263d":x.v>=50?"#ef7d1a":"#1f6fb2")}]},
+      options:{plugins:{title:{display:true,text:"Lượng mưa 7 ngày qua & 7 ngày tới"},legend:{display:false}},scales:{x:{ticks:{font:{size:10}}}}}});
+  }
+  if(window.innerWidth>760) document.getElementById("side").scrollTop=0;
+}
+
+// ===== Bấm bất kỳ đâu để xem =====
+let clickMk;
+map.on("click", async e=>{
+  const lat=+e.latlng.lat.toFixed(4), lon=+e.latlng.lng.toFixed(4);
+  if(clickMk) map.removeLayer(clickMk);
+  clickMk=L.marker([lat,lon]).addTo(map).bindPopup("Đang tải…").openPopup();
+  const [fl,rn]=await Promise.all([fetchFlood(lat,lon).then(a=>a[0]).catch(()=>null),fetchRain(lat,lon).then(a=>a[0]).catch(()=>null)]);
+  const r={n:`Điểm ${lat}, ${lon}`,lat,lon,...analyse(fl,rn)};
+  clickMk.setPopupContent(`<b>${r.n}</b><br><span class="lv" style="background:${LV[r.lv].c}">${LV[r.lv].t}</span><br>
+    Lưu lượng hôm nay: <b>${fmt(r.now)}</b> m³/s · Đỉnh 7 ngày: <b>${fmt(r.peak)}</b> m³/s<br>
+    Mưa 72h tới: <b>${fmt(r.r72)}</b> mm<br>
+    <span class="muted">${r.now!=null&&r.now<5?"Lưu lượng rất nhỏ – có thể điểm bấm không nằm trên sông lớn.":""}</span>`);
+  showDetail(-1,r);
+});
+
+loadAll();
+</script>
+</body>
+</html>
